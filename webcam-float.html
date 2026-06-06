@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Webcam Float Demo</title>
+
+  <!-- ============================================================
+       INTEGRATION GUIDE
+       ============================================================
+       To add this floating webcam widget to your existing project:
+
+       1. Copy the <style> block (marked WEBCAM WIDGET STYLES) into
+          your project's CSS or <head>.
+
+       2. Copy the <div id="webcam-float-widget"> block into your
+          HTML <body> wherever you like (position is fixed, so
+          placement in the DOM doesn't matter visually).
+
+       3. Copy the <script> block (marked WEBCAM WIDGET SCRIPT) into
+          your project's JS or before </body>.
+
+       That's it — no dependencies, no build step.
+       ============================================================ -->
+
+  <style>
+    /* ── DEMO PAGE STYLES (remove these from your project) ─────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: #0f0f13;
+      font-family: 'Courier New', monospace;
+      color: #e0e0e0;
+      gap: 12px;
+    }
+    body h1 { font-size: 1.1rem; letter-spacing: 0.15em; color: #888; }
+    body p  { font-size: 0.78rem; color: #444; }
+
+    /* ── WEBCAM WIDGET STYLES ───────────────────────────────────── */
+    #webcam-float-widget {
+      /* Size */
+      width:  300px;
+      height: 100px;
+
+      /* Fixed floating position — change bottom/right to reposition */
+      position: fixed;
+      bottom: 24px;
+      right:  24px;
+      z-index: 9999;
+
+      /* Appearance */
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.08);
+      background: #111;
+      cursor: grab;
+      user-select: none;
+
+      /* Smooth drag + show */
+      transition: box-shadow 0.2s, opacity 0.3s;
+      opacity: 0;           /* hidden until stream starts */
+    }
+    #webcam-float-widget.wfw-ready  { opacity: 1; }
+    #webcam-float-widget.wfw-hidden { opacity: 0; pointer-events: none; }
+    #webcam-float-widget.wfw-dragging {
+      cursor: grabbing;
+      box-shadow: 0 16px 48px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.12);
+    }
+
+    /* Video fills the widget */
+    #webcam-float-widget video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      pointer-events: none;
+    }
+
+    /* Overlay toolbar (shows on hover) */
+    #wfw-toolbar {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 28px;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.65), transparent);
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      padding: 0 6px;
+      gap: 4px;
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+    #webcam-float-widget:hover #wfw-toolbar { opacity: 1; }
+
+    .wfw-btn {
+      width: 18px; height: 18px;
+      border-radius: 50%;
+      border: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 9px;
+      font-weight: bold;
+      color: #000;
+      transition: transform 0.15s;
+    }
+    .wfw-btn:hover { transform: scale(1.2); }
+    #wfw-btn-close  { background: #ff5f57; }
+    #wfw-btn-toggle { background: #28c840; }   /* mute / unmute cam */
+
+    /* Error state */
+    #wfw-error {
+      display: none;
+      position: absolute;
+      inset: 0;
+      align-items: center;
+      justify-content: center;
+      background: #1a1a1a;
+      font-size: 11px;
+      color: #ff5f57;
+      text-align: center;
+      padding: 8px;
+      line-height: 1.4;
+    }
+    #wfw-error.wfw-show { display: flex; }
+  </style>
+</head>
+<body>
+
+  <!-- DEMO PAGE CONTENT (remove from your project) -->
+  <h1>◈ WEBCAM FLOAT WIDGET</h1>
+  <p>Drag it · Hover for controls · Green = pause · Red = close</p>
+
+  <!-- ============================================================
+       WEBCAM WIDGET HTML
+       Copy this <div> into your project's <body>
+       ============================================================ -->
+  <div id="webcam-float-widget">
+    <video id="wfw-video" autoplay muted playsinline></video>
+
+    <div id="wfw-toolbar">
+      <!-- Pause/Resume camera -->
+      <button class="wfw-btn" id="wfw-btn-toggle" title="Pause / Resume">▶</button>
+      <!-- Close widget -->
+      <button class="wfw-btn" id="wfw-btn-close"  title="Close">✕</button>
+    </div>
+
+    <div id="wfw-error">
+      Camera access denied.<br>Check browser permissions.
+    </div>
+  </div>
+  <!-- END WEBCAM WIDGET HTML -->
+
+
+  <!-- ============================================================
+       WEBCAM WIDGET SCRIPT
+       Copy this <script> block into your project before </body>
+       ============================================================ -->
+  <script>
+  (function () {
+    'use strict';
+
+    // ── CONFIG ─────────────────────────────────────────────────
+    const WIDGET_ID  = 'webcam-float-widget';
+    const VIDEO_ID   = 'wfw-video';
+    const ERROR_ID   = 'wfw-error';
+    const BTN_CLOSE  = 'wfw-btn-close';
+    const BTN_TOGGLE = 'wfw-btn-toggle';
+    // ───────────────────────────────────────────────────────────
+
+    const widget     = document.getElementById(WIDGET_ID);
+    const video      = document.getElementById(VIDEO_ID);
+    const errorBox   = document.getElementById(ERROR_ID);
+    const btnClose   = document.getElementById(BTN_CLOSE);
+    const btnToggle  = document.getElementById(BTN_TOGGLE);
+
+    let stream      = null;
+    let isPaused    = false;
+
+    // ── START WEBCAM ───────────────────────────────────────────
+    async function startWebcam() {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 360 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        video.onloadedmetadata = () => {
+          video.play();
+          widget.classList.add('wfw-ready');
+          btnToggle.textContent = '⏸';
+        };
+      } catch (err) {
+        console.error('[WebcamFloat] getUserMedia error:', err);
+        errorBox.classList.add('wfw-show');
+        widget.classList.add('wfw-ready');   // still show the widget (with error)
+      }
+    }
+
+    // ── PAUSE / RESUME ─────────────────────────────────────────
+    btnToggle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!stream) return;
+      isPaused = !isPaused;
+      stream.getVideoTracks().forEach(t => t.enabled = !isPaused);
+      btnToggle.textContent = isPaused ? '▶' : '⏸';
+    });
+
+    // ── CLOSE ──────────────────────────────────────────────────
+    btnClose.addEventListener('click', (e) => {
+      e.stopPropagation();
+      stopWebcam();
+      widget.classList.add('wfw-hidden');
+    });
+
+    function stopWebcam() {
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+      }
+      video.srcObject = null;
+    }
+
+    // ── DRAG ───────────────────────────────────────────────────
+    let dragging = false, ox = 0, oy = 0;
+
+    widget.addEventListener('mousedown', (e) => {
+      // Don't drag when clicking buttons
+      if (e.target.classList.contains('wfw-btn')) return;
+      dragging = true;
+      widget.classList.add('wfw-dragging');
+
+      const rect = widget.getBoundingClientRect();
+      ox = e.clientX - rect.left;
+      oy = e.clientY - rect.top;
+
+      // Switch to top/left positioning for free drag
+      widget.style.right  = 'auto';
+      widget.style.bottom = 'auto';
+      widget.style.left   = rect.left + 'px';
+      widget.style.top    = rect.top  + 'px';
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      let nx = e.clientX - ox;
+      let ny = e.clientY - oy;
+
+      // Clamp inside viewport
+      nx = Math.max(0, Math.min(nx, window.innerWidth  - widget.offsetWidth));
+      ny = Math.max(0, Math.min(ny, window.innerHeight - widget.offsetHeight));
+
+      widget.style.left = nx + 'px';
+      widget.style.top  = ny + 'px';
+    });
+
+    document.addEventListener('mouseup', () => {
+      if (dragging) {
+        dragging = false;
+        widget.classList.remove('wfw-dragging');
+      }
+    });
+
+    // ── INIT ───────────────────────────────────────────────────
+    startWebcam();
+
+    // Public API — call window.WebcamFloat.stop() / .start() from your code
+    window.WebcamFloat = { start: startWebcam, stop: stopWebcam };
+
+  })();
+  </script>
+  <!-- END WEBCAM WIDGET SCRIPT -->
+
+</body>
+</html>
